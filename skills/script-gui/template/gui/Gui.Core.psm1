@@ -19,7 +19,7 @@
 
 Set-StrictMode -Version 2.0
 
-$script:GuiKitVersion = '2026-11-15.2'
+$script:GuiKitVersion = '2026-12-06.1'
 $script:Hooks = @{}
 
 function Get-GuiKitVersion { return $script:GuiKitVersion }
@@ -135,11 +135,46 @@ function Get-GuiCatalog {
         throw ('steps.json is not valid JSON (' + $Path + '): ' + $why + ' Most often a single backslash: write \\ inside JSON strings.')
     }
     Assert-GuiPromptCatalog -Catalog $catalog
+    $credit = [string](Get-GuiProp (Get-GuiProp $catalog 'Tool' $null) 'Credit' 'none')
+    if (-not $script:GuiCredits.ContainsKey($credit.ToLowerInvariant())) {
+        throw ('steps.json Tool.Credit must be both, rubinit, pupontech or none (it is "' + $credit + '"). The scaffolder asks which one; ask the owner again rather than guess.')
+    }
     return $catalog
 }
 
+# ---------------------------------------------------------------------------------------
+# Credit footer: who the window says it is brought by. Chosen every time the kit is
+# scaffolded (new_script_gui.py --credit, or its question); never assumed.
+# ---------------------------------------------------------------------------------------
+
+$script:GuiCreditLinks = @{
+    rubinit   = [pscustomobject]@{ Text = 'Rubinit.net'; Url = 'https://rubinit.net' }
+    pupontech = [pscustomobject]@{ Text = 'pupontech.com'; Url = 'https://pupontech.com' }
+}
+$script:GuiCredits = @{
+    both      = @('Brought to you by ', 'rubinit', ' in conjunction with ', 'pupontech')
+    rubinit   = @('Brought to you by ', 'rubinit')
+    pupontech = @('Brought to you by ', 'pupontech')
+    none      = @()
+}
+
+function Get-GuiCredit {
+    # The credit line as parts in order: plain text (Url empty) and links (Url set). Empty for "none".
+    # A catalog without Tool.Credit (made before the choice existed) shows no credit.
+    param($Catalog)
+    $choice = ([string](Get-GuiProp (Get-GuiProp $Catalog 'Tool' $null) 'Credit' 'none')).ToLowerInvariant()
+    if (-not $script:GuiCredits.ContainsKey($choice)) { throw ('Unknown Tool.Credit: ' + $choice) }
+    $parts = @()
+    foreach ($p in $script:GuiCredits[$choice]) {
+        if ($script:GuiCreditLinks.ContainsKey($p)) { $parts += $script:GuiCreditLinks[$p] }
+        else { $parts += [pscustomobject]@{ Text = $p; Url = '' } }
+    }
+    return $parts   # callers wrap it in @(); "none" gives nothing
+}
+
 function Get-GuiModes {
-    # The modes in catalog order: Name, Label, Description, Phase, RunRoot.
+    # The modes in catalog order: Name, Label, Description, Phase, RunRoot, Group. A mode with a Group
+    # is listed in the start panel's folded "More" section instead of with the main choices.
     param($Catalog)
     $out = @()
     foreach ($p in $Catalog.Modes.PSObject.Properties) {
@@ -147,6 +182,7 @@ function Get-GuiModes {
             Name = $p.Name; Label = [string](Get-GuiProp $p.Value 'Label' $p.Name)
             Description = [string](Get-GuiProp $p.Value 'Description' '')
             Phase = [string](Get-GuiProp $p.Value 'Phase' 'ALL'); RunRoot = [string](Get-GuiProp $p.Value 'RunRoot' 'none')
+            Group = [string](Get-GuiProp $p.Value 'Group' '')
         }
     }
     return $out
@@ -804,7 +840,7 @@ function Save-GuiSession {
 
 Export-ModuleMember -Function `
     Get-GuiKitVersion, ConvertTo-GuiArg, ConvertTo-GuiArgString, Get-GuiProp, ConvertTo-GuiItems, Read-GuiJson, `
-    Register-GuiHook, Get-GuiHook, Get-GuiCatalog, Get-GuiModes, Get-GuiAskDefaults, New-GuiSession, Initialize-GuiRunRoot, `
+    Register-GuiHook, Get-GuiHook, Get-GuiCatalog, Get-GuiCredit, Get-GuiModes, Get-GuiAskDefaults, New-GuiSession, Initialize-GuiRunRoot, `
     Expand-GuiTokens, Test-GuiCondition, Test-GuiConditions, Expand-GuiArgs, `
     Get-GuiNextAction, Get-GuiAsk, Set-GuiAnswer, Update-GuiCapture, Complete-GuiAction, Complete-GuiLaunchFailure, Get-GuiFinalStatus, Get-GuiResultItems, `
     Set-GuiConsoleEncoding, Restore-GuiConsoleEncoding, `

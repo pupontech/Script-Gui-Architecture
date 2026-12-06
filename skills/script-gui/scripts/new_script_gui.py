@@ -5,8 +5,13 @@ Copies the kit's template (launcher, gui/, tests/gui/) into the target folder an
 tool's name. Stdlib only; runs the same on Windows (py) and WSL2/Linux (python3). The window it
 creates is Windows-only by nature (PowerShell 5.1 + WPF).
 
-  py .claude/skills/script-gui/scripts/new_script_gui.py --target <tool folder> --title "My Tool"
+  py skills/script-gui/scripts/new_script_gui.py --target <tool folder> --title "My Tool"
+     --credit both|rubinit|pupontech|none
      [--id my-tool] [--admin] [--launcher Run-MyToolGui.bat] [--force] [--dry-run]
+
+--credit is the line at the bottom of the window: "Brought to you by Rubinit.net in conjunction with
+pupontech.com" (both), only one of them, or none. It is asked every time: without --credit the
+scaffolder asks on the console, and refuses to guess when there is no console to ask on.
 
 Existing files are never overwritten unless --force is given. Text files are written as pure
 ASCII. Batch files get CRLF line endings. The catalog is serialized as JSON, and placeholders
@@ -21,12 +26,41 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(os.path.dirname(HERE), "template")
 TEXT_EXT = {".ps1", ".psm1", ".xaml", ".json", ".bat"}
+CREDITS = {
+    "both": "Brought to you by Rubinit.net in conjunction with pupontech.com",
+    "rubinit": "Brought to you by Rubinit.net",
+    "pupontech": "Brought to you by pupontech.com",
+    "none": "(no credit line)",
+}
+
+
+def ask_credit() -> str:
+    """Ask which credit line the window shows. Empty when there is no console to ask on."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return ""
+    names = list(CREDITS)
+    print("Which credit line goes at the bottom of the window?")
+    for i, name in enumerate(names, 1):
+        print(f"  {i}. {name:<10} {CREDITS[name]}")
+    while True:
+        try:
+            answer = input("Choose 1-4 (or type the name): ").strip().lower()
+        except EOFError:
+            return ""
+        if answer in CREDITS:
+            return answer
+        if answer.isdigit() and 1 <= int(answer) <= len(names):
+            return names[int(answer) - 1]
+        print("  Please answer 1, 2, 3 or 4.")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Scaffold a script-gui window into a tool folder.")
     ap.add_argument("--target", required=True, help="the tool's folder (created if missing)")
     ap.add_argument("--title", required=True, help='window title, e.g. "Student Cleanup"')
+    ap.add_argument("--credit", choices=list(CREDITS), default="",
+                    help="credit line at the bottom of the window: both, rubinit, pupontech or none "
+                         "(asked when omitted; never assumed)")
     ap.add_argument("--id", default="", help="short kebab-case id (default: from the title)")
     ap.add_argument("--admin", action="store_true", help="the tool needs administrator rights (one UAC prompt)")
     ap.add_argument("--launcher", default="", help="launcher file name (default: Run-<Title>Gui.bat)")
@@ -44,6 +78,11 @@ def main() -> int:
     tool_id = args.id or re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", tool_id):
         print("ERROR: --id must be kebab-case (a-z, 0-9, -).", file=sys.stderr)
+        return 2
+    credit = args.credit or ask_credit()
+    if credit not in CREDITS:
+        print("ERROR: choose the credit line with --credit both|rubinit|pupontech|none "
+              "(Rubinit + PupOnTech, only one, or none). It is never assumed.", file=sys.stderr)
         return 2
     launcher = args.launcher or ("Run-" + re.sub(r"[^A-Za-z0-9]+", "", title.title()) + "Gui.bat")
     if not re.fullmatch(r"Run-[A-Za-z0-9]+Gui\.bat", launcher):
@@ -85,6 +124,7 @@ def main() -> int:
                 tool["Title"] = title
                 tool["RequireAdmin"] = args.admin
                 tool["RunRootBase"] = tool["RunRootBase"].replace("__TOOL_ID__", tool_id)
+                tool["Credit"] = credit
                 data = (json.dumps(catalog, indent=2) + "\n").encode("ascii")
             elif os.path.splitext(src)[1].lower() in TEXT_EXT:
                 text = tokens.sub(lambda match: repl[match.group()], data.decode("ascii"))
@@ -107,6 +147,7 @@ def main() -> int:
             f.write(data)
         print("wrote " + rel)
 
+    print("credit line: " + credit + " - " + CREDITS[credit])
     if not args.dry_run:
         print()
         print("Next:")

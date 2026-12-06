@@ -12,9 +12,14 @@ without a second engine.
 
 From the root of the tool you want to wrap:
 
-    py "C:\path\to\Script-Gui-Architecture\skills\script-gui\scripts\new_script_gui.py" --target . --title "My Tool"
+    py "C:\path\to\Script-Gui-Architecture\skills\script-gui\scripts\new_script_gui.py" --target . --title "My Tool" --credit both
 
 Replace the example path with your checkout path. Add `--admin` when the wrapped tool requires elevation.
+
+`--credit` is the line at the bottom of the window, and it is decided again for every tool:
+`both` ("Brought to you by Rubinit.net in conjunction with pupontech.com"), `rubinit`, `pupontech` or
+`none`. Leave it out and the scaffolder asks. Other layout options (not-on-power warning - on by default,
+help button, folded More section, keep-awake) are in `skills/script-gui/references/catalog.md`.
 Then edit `gui\steps.json`, run `tests\gui\Test-Gui.ps1`, and read `skills\script-gui\references\gotchas.md`
 before changing the kit.
 

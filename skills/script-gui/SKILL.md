@@ -4,7 +4,8 @@ description: >
   Put a window (GUI) on top of an existing PowerShell technician tool - a staged script or a set of scripts
   run by a .bat launcher - without rewriting the tool. Scaffolds a tested PowerShell 5.1 + WPF kit (stepper,
   live console, dialogs for the script's own questions, typed-word confirmation for destructive steps, light
-  and dark theme, small-screen layout) driven by one data file, gui\steps.json. Trigger on "make a GUI for
+  and dark theme, small-screen layout, not-on-power warning, optional help button and More section, and a
+  Rubinit / PupOnTech credit line the owner is asked about every time) driven by one data file, gui\steps.json. Trigger on "make a GUI for
   this script", "add a window to <tool>", "GUI like the ScreenConnect cleanup one", "technicians should not
   have to use the console for <tool>". Windows-only by nature; the scaffolder runs on Windows and WSL2.
 ---
@@ -24,7 +25,7 @@ they write. It holds none of the tool's logic.
 Two earlier GUI attempts on ScreenConnect Cleanup each grew past 20,000 lines and were never merged,
 because they re-implemented the pipeline (and one ran the tool's code inside the window's process). If a
 window feature needs a line of the tool's logic, change the tool's script and call it. A finished window
-should add little beyond `steps.json`; the kit itself is about 2,100 lines (layout included) and you should rarely edit it.
+should add little beyond `steps.json`; the kit itself is about 2,400 lines (layout included) and you should rarely edit it.
 
 ## When it fits
 
@@ -44,7 +45,8 @@ Does not fit: a tool whose main screen is an editor or a form with live state (t
 <tool>\
   Run-<Name>Gui.bat        launcher: paren-safe path capture, one UAC prompt if needed, -STA
   gui\
-    steps.json             THE file you edit: modes, steps, questions, prompts, results
+    steps.json             THE file you edit: modes, steps, questions, prompts, results, and the
+                           layout options (credit line, power warning, help page, More section)
     Start-Gui.ps1          the window (kit - rarely edited)
     Gui.Core.psm1          logic, no WPF types, tested headless (kit - rarely edited)
     MainWindow.xaml        layout + design tokens (kit - edit text and colours only)
@@ -60,18 +62,31 @@ Does not fit: a tool whose main screen is an editor or a form with live state (t
    code means; which files each step writes; which steps change the PC. Do not design the window before
    this list exists.
 
-2. **Scaffold** (from the repo root; `python3` on WSL2):
+2. **Ask the owner which credit line goes at the bottom of the window - every time.** Use the
+   question tool, with these four choices, before scaffolding. Never reuse an earlier answer, copy it
+   from another tool, or pick one yourself:
+   - **Both** - "Brought to you by Rubinit.net in conjunction with pupontech.com"
+   - **Rubinit only** - "Brought to you by Rubinit.net"
+   - **PupOnTech only** - "Brought to you by pupontech.com"
+   - **None** - no credit line
+
+   The answer becomes `--credit both|rubinit|pupontech|none`. Also ask whether the tool has a
+   "how to use" page (`Tool.HelpFile`) and whether any modes belong in the folded More section
+   (`Group`); leave both out when the answer is no. The not-on-power warning is on by default.
+
+3. **Scaffold** (from the repo root; `python3` on WSL2):
 
    ```
-   py "<skill folder>/scripts/new_script_gui.py" --target "<tool folder>" --title "<Tool Name>"
+   py "<skill folder>/scripts/new_script_gui.py" --target "<tool folder>" --title "<Tool Name>" --credit <choice>
    ```
 
    Replace `<skill folder>` with the directory containing this `SKILL.md`. Add `--admin` if the tool
-   needs administrator rights (one UAC prompt and an elevated window).
+   needs administrator rights (one UAC prompt and an elevated window). Without `--credit` the
+   scaffolder asks on the console, and refuses to continue when it cannot ask.
    Existing files are never overwritten without `--force`. Then run the tests once to see the demo pass:
    `powershell -NoProfile -ExecutionPolicy Bypass -File tests\gui\Test-Gui.ps1` (not elevated).
 
-3. **Write `gui\steps.json`** from the list in step 1. Schema and every field: `references/catalog.md`.
+4. **Write `gui\steps.json`** from the list in step 1. Schema and every field: `references/catalog.md`.
    - One **Step** per thing the operator thinks of as a step; each has one or more **Calls** (script +
      arguments). Mark steps that change the PC `"Destructive": true`.
    - Questions the **launcher** asked (`set /p`) become **Asks**: a dialog before the step, whose tick
@@ -87,7 +102,7 @@ Does not fit: a tool whose main screen is an editor or a form with live state (t
      engine create and validate a protected run folder (see the ScreenConnect reference).
    - Delete `gui\demo` once nothing points at it.
 
-4. **Fix the scripts' prompts** (this is usually the only change to the tool). Every question must be
+5. **Fix the scripts' prompts** (this is usually the only change to the tool). Every question must be
    printed by the script itself, without a line end, and read with a bare `Read-Host`:
 
    ```powershell
@@ -99,16 +114,16 @@ Does not fit: a tool whose main screen is an editor or a form with live state (t
    question. If the script must keep passing the text to `Read-Host` (tests that mock it), add
    `if ([Console]::IsInputRedirected) { Write-Host 'text' -NoNewline }` before it. The test checks this.
 
-5. **Destructive confirmations.** For every prompt that approves a change to the PC, set `"TypeWord"`
+6. **Destructive confirmations.** For every prompt that approves a change to the PC, set `"TypeWord"`
    (for example `REMOVE`) and mark the approving button `"NeedsWord": true`, set `"Refuse"` to the
    script's own "no", and `"Lock": true`. Never add an auto-approve switch to the tool for the window's
    sake.
 
-6. **Hooks, only if needed.** When a step's result depends on something the catalog cannot express
+7. **Hooks, only if needed.** When a step's result depends on something the catalog cannot express
    (find the newest output folder, read a status out of a JSON file), write `gui\Gui.Tool.psm1` and call
    `Register-GuiHook`. Example in `references/catalog.md`. No WPF types and none of the tool's logic in it.
 
-7. **Tests.** Parts A-D of `tests\gui\Test-Gui.ps1` are generic and must stay green. Replace part E
+8. **Tests.** Parts A-D of `tests\gui\Test-Gui.ps1` are generic and must stay green. Replace part E
    (the demo run) with runs of the real catalog against **stub** copies of the tool's scripts - stubs
    that record `script|arguments` and write the one file the next step needs - and compare the calls with
    what the launcher makes. That call-parity test is what stops the window drifting from the console
@@ -116,13 +131,13 @@ Does not fit: a tool whose main screen is an editor or a form with live state (t
    that indicate findings. Never drive the real scripts from a test. Model:
    `screenconnect-cleanup/tests/gui/Test-GuiCallParity.ps1`.
 
-8. **Keep the console launcher.** The `.bat` the tool already has stays, unchanged, as the fallback.
+9. **Keep the console launcher.** The `.bat` the tool already has stays, unchanged, as the fallback.
 
-9. **Verify on a real PC what the tests cannot**: the UAC relaunch, a real destructive step through the
+10. **Verify on a real PC what the tests cannot**: the UAC relaunch, a real destructive step through the
    dialog on a disposable Windows machine with known fixtures, a 125% / 150% scaled laptop screen, and
    any program a step opens. State which checks were run in the handover.
 
-10. **Apply the target repository's conventions.** The supplied kit targets Windows PowerShell 5.1
+11. **Apply the target repository's conventions.** The supplied kit targets Windows PowerShell 5.1
     and uses ASCII source files, fixed GUI filenames and CRLF for the launcher. Set `Tool.VersionFile`
     if the tool publishes a version file.
 
@@ -151,4 +166,10 @@ The original demo passed 47 checks on Windows 11 with Windows PowerShell 5.1 in 
 interactive session. The current revision adds prompt-contract and process-start checks, and moves
 scripted demo runs into the headless harness. Re-run `Test-Gui.ps1` on Windows for current results.
 UAC, Windows 10, scaled screens and adoption by another tool still need field verification.
+
+Revision 2026-12-06.1 takes the layout of the Pre-Reinstall Check window (power warning, help button,
+More section, pinned Start button, scrolling dialogs) and adds the credit line choice. Scaffolded into
+folders with spaces and parentheses, once per credit choice, `Test-Gui.ps1` passed 55 checks each on
+Windows 11 / PowerShell 5.1, unelevated; an offscreen render of the window was inspected. The power
+warning was shown by the self-test, not by unplugging a real laptop.
 ScreenConnect keeps its own implementation.

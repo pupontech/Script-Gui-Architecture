@@ -54,6 +54,15 @@ try {
     if ([ScriptGuiDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
 } catch { }
 
+# ---- power: is the mains connected, and (optionally) keep Windows awake while the window is open ---
+$script:PowerApi = $false
+try {
+    if (-not ('ScriptGuiPower' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ScriptGuiPower { [StructLayout(LayoutKind.Sequential)] struct Status { public byte Line; public byte Flag; public byte Percent; public byte Saver; public int Life; public int FullLife; } [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Status s); [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint f); public static int Line() { Status s; return GetSystemPowerStatus(out s) ? s.Line : 255; } public static int Percent() { Status s; return GetSystemPowerStatus(out s) ? s.Percent : 255; } public static bool KeepAwake(bool on) { return SetThreadExecutionState(on ? 0x80000003u : 0x80000000u) != 0; } }'
+    }
+    $script:PowerApi = $true
+} catch { }
+
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $PSScriptRoot 'Gui.Core.psm1') -Force
 # Optional tool-specific hooks (After:/Before:/Summary). No WPF types in there either.
@@ -66,6 +75,13 @@ $script:ToolTitle = [string](Get-GuiProp $script:Tool 'Title' 'Tool')
 $script:Version = ''
 $vf = [string](Get-GuiProp $script:Tool 'VersionFile' '')
 if ($vf) { try { $script:Version = ([IO.File]::ReadAllText((Join-Path $ToolRoot $vf))).Trim() } catch { } }
+# Optional "How to use this tool" page (a file next to the tool); the button shows only when it exists.
+$script:HelpFile = ''
+$hf = [string](Get-GuiProp $script:Tool 'HelpFile' '')
+if ($hf) { $script:HelpFile = Join-Path $ToolRoot $hf }
+# The not-on-power warning is on unless the catalog turns it off; keep-awake is off unless asked for.
+$script:PowerWarnOn = [bool](Get-GuiProp $script:Tool 'PowerWarning' $true)
+$script:KeepAwakeWanted = [bool](Get-GuiProp $script:Tool 'KeepAwake' $false)
 
 # ---- elevation: the launcher elevates once; the window never asks again ----------------------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -80,7 +96,8 @@ $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([
 $ui = @{}
 $controlNames = 'TitleText', 'InfoText', 'RunText', 'StepperHost', 'StartPanel', 'StartHeading', 'StartIntro', 'ModesHost', 'BtnStart',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'CardsHost', 'BtnOpenRun', 'BtnNewRun',
-'BtnCopy', 'BtnOpenLog', 'ConsoleBox', 'RowConsole', 'ColStepper', 'RootGrid', 'HeaderCard', 'StatusCard', 'FooterText'
+'BtnCopy', 'BtnOpenLog', 'ConsoleBox', 'RowConsole', 'ColStepper', 'RootGrid', 'HeaderCard', 'StatusCard', 'FooterText',
+'CreditText', 'BtnHelp', 'MoreHost', 'MoreModesHost', 'PowerWarning', 'PowerWarningTitle', 'PowerWarningDetail'
 $missing = @()
 foreach ($n in $controlNames) {
     $c = $win.FindName($n)
@@ -106,6 +123,8 @@ $script:DlgValue = $null
 $script:DlgChecks = @{}
 $script:DlgText = $null
 $script:SessionWriteWarned = $false
+$script:PowerCheckedAt = 0
+$script:KeepAwake = $false
 $script:Modes = @(Get-GuiModes $script:Catalog)
 
 function Get-Brush {
@@ -157,6 +176,39 @@ function Add-ConsoleLines {
 function Add-ConsoleNote {
     param([string]$Text)
     Add-ConsoleLines @('[GUI] ' + $Text)
+}
+
+# ---- power -------------------------------------------------------------------------------------
+function Get-PowerSnapshot {
+    # OnBattery is true only when Windows says the mains is disconnected. A desktop, or a state Windows
+    # does not know, is not a warning.
+    if (-not $script:PowerApi) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    $pct = [ScriptGuiPower]::Percent()
+    return [pscustomobject]@{ OnBattery = ([ScriptGuiPower]::Line() -eq 0); Percent = $(if ($pct -le 100) { $pct } else { $null }) }
+}
+
+function Set-PowerWarning {
+    param([bool]$OnBattery, $Percent = $null)
+    if (-not $OnBattery) { $ui.PowerWarning.Visibility = 'Collapsed'; return }
+    $ui.PowerWarningDetail.Text = 'Plug in the charger now' + $(if ($null -ne $Percent) { ' (battery ' + $Percent + '%)' } else { '' }) + '. A step that loses power stops halfway.'
+    $ui.PowerWarning.Visibility = 'Visible'
+}
+
+function Update-PowerWarning {
+    # Asked of Windows at most every 2 seconds, from the window's one timer.
+    if (-not $script:PowerWarnOn) { return }
+    $now = [Environment]::TickCount
+    if ($script:PowerCheckedAt -ne 0 -and [Math]::Abs($now - $script:PowerCheckedAt) -lt 2000) { return }
+    $script:PowerCheckedAt = $now
+    try { $p = Get-PowerSnapshot; Set-PowerWarning -OnBattery $p.OnBattery -Percent $p.Percent } catch { }
+}
+
+function Set-KeepAwake {
+    # While on, Windows does not sleep or turn the screen off by itself. Closing the lid or pressing
+    # the power button still does what Windows is set to do. It ends with this process.
+    param([bool]$On)
+    if (-not $script:PowerApi) { return $false }
+    try { return [bool][ScriptGuiPower]::KeepAwake($On) } catch { return $false }
 }
 
 # ---- stepper -----------------------------------------------------------------------------------
@@ -245,10 +297,12 @@ function New-DialogWindow {
     # Buttons: @{ Text; Value; NeedsWord } hashtables or JSON objects (read with Get-GuiProp only).
     param(
         [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$InputLabel = '', [string]$InputDefault = '', [string]$TypeWord = ''
+        $Checks = @(), [switch]$SelectAllButtons, [switch]$TextInput, [string]$InputLabel = '', [string]$InputDefault = '', [string]$TypeWord = ''
     )
     $w = New-Object System.Windows.Window
     $w.Title = $Title; $w.SizeToContent = 'WidthAndHeight'; $w.MaxWidth = 660; $w.ResizeMode = 'NoResize'
+    # Never taller than the screen: the content scrolls and the buttons stay in sight.
+    $w.MaxHeight = [System.Windows.SystemParameters]::WorkArea.Height
     $w.ShowInTaskbar = $false; $w.WindowStartupLocation = 'CenterOwner'
     if ($win.IsLoaded) { $w.Owner = $win }
     # A dialog is its own window and does not see the main window's resources, so it gets a copy.
@@ -256,7 +310,6 @@ function New-DialogWindow {
     $w.Background = Get-Brush 'Background'; $w.Foreground = Get-Brush 'Foreground'
     $w.FontFamily = $win.FontFamily; $w.FontSize = $win.FontSize
     $sp = New-Object System.Windows.Controls.StackPanel
-    $sp.Margin = New-Object System.Windows.Thickness(22, 18, 22, 18)
     $head = New-Object System.Windows.Controls.TextBlock
     $head.Text = $Title; $head.FontSize = 15; $head.FontWeight = 'SemiBold'; $head.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
     $head.Foreground = Get-Brush 'Foreground'
@@ -272,16 +325,46 @@ function New-DialogWindow {
         $d.Background = Get-Brush 'SurfaceSunken'; $d.Foreground = Get-Brush 'Foreground'; $d.BorderBrush = Get-Brush 'Border'
         [void]$sp.Children.Add($d)
     }
-    $tag = @{ Checks = @{}; Text = $null; Word = $TypeWord; Gated = @() }
+    $tag = @{ Checks = @{}; Text = $null; Word = $TypeWord; Gated = @(); SelectAllButton = $null; DeselectAllButton = $null }
+    $checkPanel = New-Object System.Windows.Controls.StackPanel
+    if (@($Checks).Count) {
+        if ($SelectAllButtons) {
+            # For a long list of tick boxes (steps.json Ask "SelectAll": true).
+            $selBar = New-Object System.Windows.Controls.WrapPanel
+            $selBar.Margin = New-Object System.Windows.Thickness(0, 12, 0, 4)
+            foreach ($pair in @(@('Select all', $true), @('Deselect all', $false))) {
+                $sb = New-Object System.Windows.Controls.Button
+                $sb.Content = $pair[0]; $sb.Tag = $pair[1]
+                $sb.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+                Set-ButtonStyle $sb 'Secondary'
+                $sb.add_Click({
+                        param($s, $e)
+                        $dw = [System.Windows.Window]::GetWindow($s)
+                        # Twice, so a box that depends on another is set once its parent is.
+                        foreach ($pass in 1, 2) { foreach ($cb in @($dw.Tag.Checks.Values)) { if ($cb.IsEnabled) { $cb.IsChecked = [bool]$s.Tag } } }
+                    })
+                [void]$selBar.Children.Add($sb)
+                if ($pair[1]) { $tag.SelectAllButton = $sb } else { $tag.DeselectAllButton = $sb }
+            }
+            [void]$sp.Children.Add($selBar)
+        }
+        $scroll = New-Object System.Windows.Controls.ScrollViewer
+        $scroll.VerticalScrollBarVisibility = 'Auto'
+        $scroll.MaxHeight = [Math]::Min(360, [System.Windows.SystemParameters]::WorkArea.Height / 2)
+        $scroll.Content = $checkPanel
+        [void]$sp.Children.Add($scroll)
+    }
     foreach ($c in @($Checks)) {
         $cb = New-Object System.Windows.Controls.CheckBox
-        $cb.Content = [string](Get-GuiProp $c 'Text' ''); $cb.IsChecked = [bool](Get-GuiProp $c 'Checked' $false)
+        $cbText = New-Object System.Windows.Controls.TextBlock
+        $cbText.Text = [string](Get-GuiProp $c 'Text' ''); $cbText.TextWrapping = 'Wrap'; $cbText.MaxWidth = 570
+        $cb.Content = $cbText; $cb.IsChecked = [bool](Get-GuiProp $c 'Checked' $false)
         $cb.IsEnabled = [bool](Get-GuiProp $c 'Enabled' $true)
         $cb.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0); $cb.Foreground = Get-Brush 'Foreground'
         $dep = [string](Get-GuiProp $c 'DependsOn' '')
         if ($dep) { $cb.Tag = $dep }
         $tag.Checks[[string](Get-GuiProp $c 'Key' '')] = $cb
-        [void]$sp.Children.Add($cb)
+        [void]$checkPanel.Children.Add($cb)
     }
     foreach ($cb in @($tag.Checks.Values)) {
         if ($cb.Tag) {
@@ -332,9 +415,17 @@ function New-DialogWindow {
         $gated = $tag.Gated; $word = $TypeWord; $boxRef = $tag.Text
         $boxRef.add_TextChanged({ param($s, $e) foreach ($g in $gated) { $g.IsEnabled = (([string]$boxRef.Text) -ceq $word) } }.GetNewClosure())
     }
-    [void]$sp.Children.Add($wp)
+    # Everything above the buttons scrolls; the buttons are always the last child of the root.
+    $scrollAll = New-Object System.Windows.Controls.ScrollViewer
+    $scrollAll.VerticalScrollBarVisibility = 'Auto'
+    $scrollAll.MaxHeight = [Math]::Max(160, [System.Windows.SystemParameters]::WorkArea.Height - 150)
+    $scrollAll.Content = $sp
+    $root = New-Object System.Windows.Controls.StackPanel
+    $root.Margin = New-Object System.Windows.Thickness(22, 18, 22, 18)
+    [void]$root.Children.Add($scrollAll)
+    [void]$root.Children.Add($wp)
     $w.Tag = $tag
-    $w.Content = $sp
+    $w.Content = $root
     return $w
 }
 
@@ -345,10 +436,10 @@ function Show-Dialog {
     # (case-sensitive), so the approval is the operator's own typing, never a button alone.
     param(
         [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$InputLabel = '', [string]$InputDefault = '', [string]$TypeWord = ''
+        $Checks = @(), [switch]$SelectAllButtons, [switch]$TextInput, [string]$InputLabel = '', [string]$InputDefault = '', [string]$TypeWord = ''
     )
     $script:DlgValue = $null; $script:DlgChecks = @{}; $script:DlgText = $null
-    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -InputLabel $InputLabel -InputDefault $InputDefault -TypeWord $TypeWord
+    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -SelectAllButtons:$SelectAllButtons -TextInput:$TextInput -InputLabel $InputLabel -InputDefault $InputDefault -TypeWord $TypeWord
     $script:InDialog = $true
     try { [void]$w.ShowDialog() } finally { $script:InDialog = $false }
     if ($null -eq $script:DlgValue) { return $null }
@@ -397,7 +488,7 @@ function Resolve-Ask {
     $refuseText = [string](Get-GuiProp $def 'RefuseText' '')
     if ($refuseText) { $buttons += @{ Text = $refuseText; Value = 'refuse' } }
     $r = Show-Dialog -Title ([string](Get-GuiProp $def 'Title' $A.Title)) -Message ([string](Get-GuiProp $def 'Message' '')) `
-        -Checks $checks -Buttons $buttons -TextInput:([bool]$inp) -InputLabel ([string](Get-GuiProp $inp 'Label' '')) -InputDefault ([string](Get-GuiProp $inp 'Default' ''))
+        -Checks $checks -SelectAllButtons:([bool](Get-GuiProp $def 'SelectAll' $false)) -Buttons $buttons -TextInput:([bool]$inp) -InputLabel ([string](Get-GuiProp $inp 'Label' '')) -InputDefault ([string](Get-GuiProp $inp 'Default' ''))
     $accepted = [bool]($r -and $r.Value -eq 'accept')
     $vals = @{}
     foreach ($c in $checks) { $vals[[string]$c.Key] = [bool]($accepted -and $r.Checks[[string]$c.Key]) }
@@ -433,6 +524,54 @@ function Update-HeaderButtons {
     $has = ($script:Session -and $script:Session.RunRoot -and (Test-Path -LiteralPath $script:Session.RunRoot))
     $ui.BtnOpenRun.IsEnabled = [bool]$has
     $ui.BtnOpenLog.IsEnabled = [bool]($script:LogPath -and (Test-Path -LiteralPath $script:LogPath))
+}
+
+function Set-HelpButton {
+    $ui.BtnHelp.Visibility = $(if ($script:HelpFile -and (Test-Path -LiteralPath $script:HelpFile -PathType Leaf)) { 'Visible' } else { 'Collapsed' })
+}
+
+function Set-CreditLine {
+    # steps.json Tool.Credit: both, rubinit, pupontech or none. A link opens only when it is clicked
+    # (handed to Explorer, so the default browser opens it); nothing opens on its own.
+    param($Catalog)
+    $ui.CreditText.Inlines.Clear()
+    $parts = @(Get-GuiCredit $Catalog)
+    foreach ($p in $parts) {
+        $run = New-Object System.Windows.Documents.Run([string]$p.Text)
+        if (-not $p.Url) { [void]$ui.CreditText.Inlines.Add($run); continue }
+        $link = New-Object System.Windows.Documents.Hyperlink($run)
+        $link.NavigateUri = New-Object System.Uri([string]$p.Url)
+        $link.ToolTip = [string]$p.Url
+        $link.Foreground = Get-Brush 'Primary'
+        $link.add_RequestNavigate({
+                param($s, $e)
+                try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $e.Uri.AbsoluteUri + '"') } catch { }
+                $e.Handled = $true
+            })
+        [void]$ui.CreditText.Inlines.Add($link)
+    }
+    $ui.CreditText.Visibility = $(if ($parts.Count) { 'Visible' } else { 'Collapsed' })
+}
+
+function Add-ModeCard {
+    # One selectable card per mode of steps.json. A mode with a "Group" goes in the folded More section.
+    param($Mode)
+    $rb = New-Object System.Windows.Controls.RadioButton
+    $rb.GroupName = 'Mode'; $rb.Tag = $Mode.Name; $rb.Style = $win.FindResource('ModeCard')
+    $msp = New-Object System.Windows.Controls.StackPanel
+    $t1 = New-Object System.Windows.Controls.TextBlock
+    $t1.Text = $Mode.Label; $t1.FontSize = 14; $t1.FontWeight = 'SemiBold'
+    [void]$msp.Children.Add($t1)
+    if ($Mode.Description) {
+        $t2 = New-Object System.Windows.Controls.TextBlock
+        $t2.Text = $Mode.Description; $t2.Style = $win.FindResource('Text.Muted'); $t2.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0)
+        [void]$msp.Children.Add($t2)
+    }
+    $rb.Content = $msp
+    $rb.add_Checked({ param($s, $e) if (-not $script:Session -or $script:Finished) { Set-PreviewMode ([string]$s.Tag) } })
+    if ($Mode.Group) { [void]$ui.MoreModesHost.Children.Add($rb); $ui.MoreHost.Visibility = 'Visible' }
+    else { [void]$ui.ModesHost.Children.Add($rb) }
+    return $rb
 }
 
 function Show-RunSummary {
@@ -664,13 +803,69 @@ if ($SelfTest) {
     }
     $plain = New-DialogWindow -Title 'Plain' -Message 'x' -Buttons @(@{ Text = 'Continue'; Value = 'go' })
     if (-not @($plain.Content.Children[$plain.Content.Children.Count - 1].Children)[0].IsEnabled) { [void]$fails.Add('a dialog without a typed word has its button disabled') }
+    # A long list of tick boxes scrolls inside a dialog that fits the screen, with Select all / Deselect all.
+    $tallChecks = @(for ($index = 0; $index -lt 80; $index++) { @{ Key = [string]($index + 1); Text = ('Item ' + $index); Checked = $false } })
+    $tall = New-DialogWindow -Title 'Tall' -Message 'x' -Buttons @(@{ Text = 'Go'; Value = 'go' }) -Checks $tallChecks -SelectAllButtons
+    if ($tall.Content.Children[0] -isnot [System.Windows.Controls.ScrollViewer] -or $tall.Content.Children[0].MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height - 100) { [void]$fails.Add('a tall dialog can grow past the screen, so its buttons could be out of sight') }
+    if (-not $tall.Tag.SelectAllButton -or -not $tall.Tag.DeselectAllButton) { [void]$fails.Add('a dialog asked for Select all / Deselect all does not have them') }
+    else {
+        $tall.Tag.SelectAllButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        if (@($tall.Tag.Checks.Values | Where-Object { -not $_.IsChecked }).Count) { [void]$fails.Add('Select all leaves boxes unticked') }
+        $tall.Tag.DeselectAllButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        if (@($tall.Tag.Checks.Values | Where-Object { $_.IsChecked }).Count) { [void]$fails.Add('Deselect all leaves boxes ticked') }
+    }
+    if ((New-DialogWindow -Title 'x' -Message 'x' -Buttons @(@{ Text = 'Go'; Value = 'go' }) -Checks @(@{ Key = 'a'; Text = 'A' })).Tag.SelectAllButton) { [void]$fails.Add('Select all shows although the Ask did not ask for it') }
+    # Power warning: big, red, with the battery level; gone once the charger is in.
+    Set-PowerWarning -OnBattery $true -Percent 43
+    if ($ui.PowerWarning.Visibility -ne 'Visible' -or $ui.PowerWarningDetail.Text -notmatch 'battery 43%') { [void]$fails.Add('the not-on-power warning is not shown when the PC runs on its battery') }
+    if ([double]$ui.PowerWarningTitle.FontSize -lt 18 -or $ui.PowerWarningTitle.Text -cne 'THIS COMPUTER IS NOT CONNECTED TO POWER' -or $ui.PowerWarning.Background.Color -ne (Get-Brush 'DangerSolid').Color) { [void]$fails.Add('the not-on-power warning is not big and red') }
+    Set-PowerWarning -OnBattery $false
+    if ($ui.PowerWarning.Visibility -ne 'Collapsed') { [void]$fails.Add('the not-on-power warning stays after the charger is plugged in') }
+    if (-not $script:PowerApi -or (Get-PowerSnapshot).OnBattery -isnot [bool]) { [void]$fails.Add('Windows could not be asked whether the mains is connected') }
+    if (-not (Set-KeepAwake $true)) { [void]$fails.Add('Windows refused the keep-awake request') }
+    [void](Set-KeepAwake $false)
+    # Help button: only when the page steps.json names exists.
+    $keptHelp = $script:HelpFile
+    $script:HelpFile = $PSCommandPath; Set-HelpButton
+    if ($ui.BtnHelp.Visibility -ne 'Visible') { [void]$fails.Add('the help button is hidden although its page exists') }
+    $script:HelpFile = Join-Path $ToolRoot 'no-such-page.html'; Set-HelpButton
+    if ($ui.BtnHelp.Visibility -ne 'Collapsed') { [void]$fails.Add('the help button shows although its page is missing') }
+    $script:HelpFile = ''; Set-HelpButton
+    if ($ui.BtnHelp.Visibility -ne 'Collapsed') { [void]$fails.Add('the help button shows although steps.json names no page') }
+    $script:HelpFile = $keptHelp
+    # More section: hidden until a mode has a Group; then that mode is listed there, not with the main choices.
+    if ($ui.MoreHost.Visibility -ne 'Collapsed') { [void]$fails.Add('the More section shows before any mode is put in it') }
+    $mainBefore = $ui.ModesHost.Children.Count
+    [void](Add-ModeCard ([pscustomobject]@{ Name = 'x'; Label = 'X'; Description = ''; Group = 'More' }))
+    if ($ui.MoreModesHost.Children.Count -ne 1 -or $ui.ModesHost.Children.Count -ne $mainBefore -or $ui.MoreHost.Visibility -ne 'Visible') { [void]$fails.Add('a mode with a Group is not listed in the More section') }
+    [void](Add-ModeCard ([pscustomobject]@{ Name = 'y'; Label = 'Y'; Description = ''; Group = '' }))
+    if ($ui.ModesHost.Children.Count -ne $mainBefore + 1) { [void]$fails.Add('a mode without a Group is not listed with the main choices') }
+    $ui.MoreModesHost.Children.Clear(); $ui.ModesHost.Children.Clear(); $ui.MoreHost.Visibility = 'Collapsed'
+    if ([System.Windows.Controls.DockPanel]::GetDock($ui.BtnStart) -ne 'Bottom' -or $ui.BtnStart.Parent -ne $ui.StartPanel) { [void]$fails.Add('the Start button is not pinned below the list of modes') }
+    # Credit line: each choice gives exactly its words and links; none hides it; a bad value is refused.
+    $creditCases = @(
+        @('both', 'Brought to you by Rubinit.net in conjunction with pupontech.com', 'https://rubinit.net/,https://pupontech.com/'),
+        @('rubinit', 'Brought to you by Rubinit.net', 'https://rubinit.net/'),
+        @('pupontech', 'Brought to you by pupontech.com', 'https://pupontech.com/'),
+        @('none', '', ''))
+    foreach ($case in $creditCases) {
+        Set-CreditLine ([pscustomobject]@{ Tool = [pscustomobject]@{ Credit = $case[0] } })
+        $text = (@($ui.CreditText.Inlines | ForEach-Object { if ($_ -is [System.Windows.Documents.Hyperlink]) { @($_.Inlines)[0].Text } else { $_.Text } }) -join '')
+        $links = (@($ui.CreditText.Inlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] } | ForEach-Object { $_.NavigateUri.AbsoluteUri }) -join ',')
+        $shown = ($ui.CreditText.Visibility -eq 'Visible')
+        if ($text -cne $case[1] -or $links -ne $case[2] -or $shown -ne [bool]$case[1]) { [void]$fails.Add('credit "' + $case[0] + '" shows "' + $text + '" linking ' + $links + ' (visible=' + $shown + ')') }
+    }
+    $badCredit = $false
+    try { Set-CreditLine ([pscustomobject]@{ Tool = [pscustomobject]@{ Credit = 'someone' } }) } catch { $badCredit = $true }
+    if (-not $badCredit) { [void]$fails.Add('an unknown credit choice is accepted') }
+    Set-CreditLine $script:Catalog
     # Both palettes define the same tokens, and every token the script asks for exists.
     $light = @($win.Resources.Keys | Where-Object { ([string]$_).StartsWith('Brush.') } | ForEach-Object { [string]$_ } | Sort-Object)
     $dark = @($win.Resources['Theme.Dark'].Keys | Where-Object { $_ -is [string] -and $_.StartsWith('Brush.') } | Sort-Object)
     if (($light -join ',') -ne ($dark -join ',')) { [void]$fails.Add('light and dark palettes define different tokens') }
     $src = [IO.File]::ReadAllText($PSCommandPath)
     foreach ($m in [regex]::Matches($src, "Get-Brush '(\w+)'")) { if ($light -notcontains ('Brush.' + $m.Groups[1].Value)) { [void]$fails.Add('unknown token: ' + $m.Groups[1].Value) } }
-    if ($fails.Count -eq 0) { Write-Host ('SELFTEST_OK gates=' + $gates + ' tokens=' + $light.Count + ' theme=' + $script:ThemeName + ' dpi=' + $script:DpiMode); exit 0 }
+    if ($fails.Count -eq 0) { Write-Host ('SELFTEST_OK gates=' + $gates + ' tokens=' + $light.Count + ' theme=' + $script:ThemeName + ' dpi=' + $script:DpiMode + ' credit=' + [string](Get-GuiProp $script:Tool 'Credit' 'none')); exit 0 }
     $fails | ForEach-Object { Write-Host ('SELFTEST_FAIL ' + $_) }
     exit 1
 }
@@ -679,29 +874,21 @@ if ($SelfTest) {
 $win.Title = $script:ToolTitle
 $ui.TitleText.Text = $script:ToolTitle + $(if ($script:Version) { '  v' + $script:Version } else { '' })
 $footer = [string](Get-GuiProp $script:Tool 'Footer' '')
+if ($script:KeepAwakeWanted) {
+    $script:KeepAwake = Set-KeepAwake $true
+    if ($script:KeepAwake) { $footer = ($footer + '  Windows is kept awake while this window is open.').Trim() }
+}
 $ui.FooterText.Text = $footer
 if (-not $footer) { $ui.FooterText.Visibility = 'Collapsed' }
+Set-CreditLine $script:Catalog
+$ui.BtnHelp.Content = [string](Get-GuiProp $script:Tool 'HelpText' 'How to use this tool')
+Set-HelpButton
+$ui.MoreHost.Header = [string](Get-GuiProp $script:Tool 'MoreText' 'More')
 
-# One selectable card per mode of steps.json.
-$first = $true
-foreach ($m in $script:Modes) {
-    $rb = New-Object System.Windows.Controls.RadioButton
-    $rb.GroupName = 'Mode'; $rb.Tag = $m.Name; $rb.Style = $win.FindResource('ModeCard')
-    $msp = New-Object System.Windows.Controls.StackPanel
-    $t1 = New-Object System.Windows.Controls.TextBlock
-    $t1.Text = $m.Label; $t1.FontSize = 14; $t1.FontWeight = 'SemiBold'
-    [void]$msp.Children.Add($t1)
-    if ($m.Description) {
-        $t2 = New-Object System.Windows.Controls.TextBlock
-        $t2.Text = $m.Description; $t2.Style = $win.FindResource('Text.Muted'); $t2.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0)
-        [void]$msp.Children.Add($t2)
-    }
-    $rb.Content = $msp
-    $rb.add_Checked({ param($s, $e) if (-not $script:Session -or $script:Finished) { Set-PreviewMode ([string]$s.Tag) } })
-    [void]$ui.ModesHost.Children.Add($rb)
-    $script:ModeButtons += $rb
-    if ($first) { $rb.IsChecked = $true; $first = $false }
-}
+# One selectable card per mode of steps.json; the first main mode starts selected.
+foreach ($m in $script:Modes) { $script:ModeButtons += (Add-ModeCard $m) }
+$firstMode = @($script:ModeButtons | Where-Object { $_.Parent -eq $ui.ModesHost }) + @($script:ModeButtons)
+if ($firstMode.Count) { $firstMode[0].IsChecked = $true }
 Update-HeaderButtons
 
 $ui.BtnStart.add_Click({ Start-Run (Get-SelectedMode) })
@@ -713,6 +900,7 @@ $ui.BtnNewRun.add_Click({
 $ui.BtnOpenRun.add_Click({ if ($script:Session -and $script:Session.RunRoot) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:Session.RunRoot + '"') } })
 $ui.BtnOpenLog.add_Click({ if ($script:LogPath -and (Test-Path -LiteralPath $script:LogPath)) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $script:LogPath + '"') } })
 $ui.BtnCopy.add_Click({ try { [System.Windows.Clipboard]::SetText($ui.ConsoleBox.Text) } catch { } })
+$ui.BtnHelp.add_Click({ if ($script:HelpFile -and (Test-Path -LiteralPath $script:HelpFile -PathType Leaf)) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:HelpFile + '"') } })
 
 function Write-GuiError {
     param([string]$Text)
@@ -726,7 +914,7 @@ function Write-GuiError {
 $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(250)
 $timer.add_Tick({
-        try { Invoke-Tick }
+        try { Update-PowerWarning; Invoke-Tick }
         catch {
             try { Add-ConsoleNote ('GUI error: ' + $_.Exception.Message) } catch { }
             Write-GuiError $_.ToString()
@@ -781,6 +969,7 @@ function Update-CompactLayout {
         $ui.RootGrid.Margin = $(if ($short) { New-Object System.Windows.Thickness(10, 8, 10, 4) } else { New-Object System.Windows.Thickness(16, 16, 16, 8) })
         $ui.HeaderCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 6) } else { New-Object System.Windows.Thickness(18, 12, 18, 12) })
         $ui.TitleText.FontSize = $(if ($short) { 16 } else { 19 })
+        $ui.PowerWarningTitle.FontSize = $(if ($short) { 18 } else { 26 })
         $ui.StatusCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 8) } else { New-Object System.Windows.Thickness(16, 12, 16, 12) })
         $script:Compact.Height = $short
     }
@@ -806,6 +995,7 @@ try {
     [void]$win.ShowDialog()
 } finally {
     $timer.Stop()
+    if ($script:KeepAwake) { [void](Set-KeepAwake $false) }
     if ($script:Child -and -not $script:Child.Finished) { Stop-GuiChild $script:Child }
     Restore-GuiConsoleEncoding $script:ConsoleSaved
 }

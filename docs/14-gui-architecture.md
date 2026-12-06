@@ -636,7 +636,8 @@ Deliberately not changed, with the reason:
   pixel-snapped). Re-chosen when the window moves to a monitor with another scale.
 - **Footer**: "Brought to you by Rubinit.net in conjunction with pupontech.com", links to
   https://rubinit.net and https://pupontech.com. Opened only when clicked (handed to Explorer, so the
-  default browser opens it); nothing opens on its own.
+  default browser opens it); nothing opens on its own. In the script-gui kit this is `Tool.Credit`
+  (`both`, `rubinit`, `pupontech` or `none`), and the owner is asked which one for every new window.
 - **Tests.** `Test-GuiWindow.ps1` runs Detect at `-TestSize 910x480` (compact both ways, 212 / 88)
   and `1120x760` (roomy, 268 / 170), checks the DPI mode, the text mode for the scale and the footer
   links. `-TestSize` and `-RenderScale` are test hooks, honoured only in a non-elevated window, like the

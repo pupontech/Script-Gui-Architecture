@@ -41,6 +41,12 @@ Used in `When`, `Needs` and conditional argument groups. A list means all must h
     "RunRootBase": "C:\\RIT-Cleanup",
     "VersionFile": "VERSION",
     "Footer": "",
+    "Credit": "both",
+    "PowerWarning": true,
+    "KeepAwake": false,
+    "HelpFile": "How to use.html",
+    "HelpText": "How to use this tool",
+    "MoreText": "More: last report, update",
     "DoneText": "Finished.",
     "LockedText": "..."
   }
@@ -50,6 +56,20 @@ Used in `When`, `Needs` and conditional argument groups. A list means all must h
 Keep `RequireAdmin` in sync with `SG_NEED_ADMIN` in the batch launcher. `RunRootBase`
 supports `%ENV%` expansion. Use an empty base only when every mode skips run-folder creation.
 `VersionFile`, `Footer`, `DoneText` and `LockedText` customize the header, footer and status messages.
+
+The window's layout options:
+
+| Field | What it does | Default |
+|---|---|---|
+| `Credit` | the line under the footer: `both` = "Brought to you by Rubinit.net in conjunction with pupontech.com", `rubinit` = "Brought to you by Rubinit.net", `pupontech` = "Brought to you by pupontech.com", `none` = no line. The names are links, opened only when clicked. **Ask the owner every time a GUI is scaffolded; never copy it from another tool or assume it.** The scaffolder writes it from `--credit` or its own question. Any other value stops the window from loading. | `none` when absent (catalogs made before the option existed) |
+| `PowerWarning` | a big red "THIS COMPUTER IS NOT CONNECTED TO POWER" banner above the header, shown for as long as Windows says the mains is disconnected (checked every 2 s; a desktop never shows it) | `true` |
+| `KeepAwake` | Windows does not sleep or turn the screen off by itself while the window is open; the footer says so. The lid and the power button still work as Windows is set. | `false` |
+| `HelpFile` | a page next to the tool (relative path). A help button in the header opens it; the button is hidden while the file is missing. | none (no button) |
+| `HelpText` | the help button's words | `How to use this tool` |
+| `MoreText` | the heading of the folded More section (see Modes, `Group`) | `More` |
+
+The start panel's Start button is always pinned below the list of modes, so it never scrolls out of
+sight on a small screen.
 
 ## Modes
 
@@ -68,6 +88,10 @@ What the start panel offers, in this order. One mode is fine.
   = every mode.
 - `RunRoot`: `new` creates `<RunRootBase>\<PC>-<yyyyMMdd-HHmmss>-<4 hex>`; `none` creates nothing.
   A mode that needs a folder and cannot create one does not run.
+- `Group` (optional, any text, e.g. `"More"`): the mode is listed in a folded section under the main
+  choices instead of with them, for things a technician needs now and then (show the last report,
+  update the tool, send logs). The section is hidden when no mode has a `Group`; its heading is
+  `Tool.MoreText`. Keep at least one mode without a `Group` (the test checks it).
 
 ## Steps and calls
 
@@ -145,6 +169,8 @@ For choices the console launcher asked with `set /p`, and for options the script
 - Accept: each tick box becomes `Answer:<Key>`, the text becomes `{Answer:<Key>}`, and `Sets` becomes true.
 - Refuse, or closing the box: every tick box false, text empty, `Sets` false.
 - No `RefuseText` = one button only (closing the box still refuses).
+- `"SelectAll": true` adds Select all / Deselect all buttons above the tick boxes (for a long list).
+  A long list scrolls inside the box either way, and no box is taller than the screen.
 - `Checked` / `Default` are what a headless run (tests) uses. Keep them equal to the console launcher's
   defaults, and keep anything that changes the PC defaulting to off.
 - Typical pairing: `"Ask": "Options", "When": ["Answer:DoChange"]` on the call.

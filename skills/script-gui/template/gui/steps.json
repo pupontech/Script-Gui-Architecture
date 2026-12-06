@@ -1,12 +1,18 @@
 {
   "SchemaVersion": 2,
-  "Note": "The single list of steps the window can run. It only NAMES the tool's own scripts and their arguments, in order. Never put the tool's logic here or in the window. Schema: .claude/skills/script-gui/references/catalog.md in the rinv-ai repo.",
+  "Note": "The single list of steps the window can run. It only NAMES the tool's own scripts and their arguments, in order. Never put the tool's logic here or in the window. Schema: skills/script-gui/references/catalog.md in github.com/pupontech/Script-Gui-Architecture.",
   "Tool": {
     "Title": "__TOOL_TITLE__",
     "RequireAdmin": false,
     "RunRootBase": "%TEMP%\\__TOOL_ID__-runs",
     "VersionFile": "",
     "Footer": "",
+    "Credit": "__CREDIT__",
+    "PowerWarning": true,
+    "KeepAwake": false,
+    "HelpFile": "",
+    "HelpText": "How to use this tool",
+    "MoreText": "More",
     "DoneText": "Finished.",
     "LockedText": "A change is in progress. Closing now can leave this PC half changed. Wait for this step to finish."
   },

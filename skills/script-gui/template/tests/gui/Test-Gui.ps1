@@ -11,8 +11,9 @@
                        Read-Host's own prompt is invisible when stdin is redirected
     C  headless core   a no-newline prompt is seen and answered over stdin; closing a dialog
                        refuses; a typed word is required
-    D  window          the XAML loads with every named control; the typed-word gate and the
-                       colour tokens hold (-SelfTest)
+    D  window          the XAML loads with every named control; the typed-word gate, the colour
+                       tokens, the power warning, the help button, the More section, the pinned
+                       Start button and every credit-line choice hold (-SelfTest)
     E  demo run        runs only the bundled demo against the headless core with stub answers
   Parts A-D are generic and stay valid after the catalog points at the real tool. Replace part E
   with runs of the real catalog against STUB copies of the tool's scripts (stubs that record
@@ -67,6 +68,12 @@ if (Test-Path -LiteralPath $toolModule -PathType Leaf) { Import-Module $toolModu
 $catalog = Get-GuiCatalog
 $modes = @(Get-GuiModes $catalog)
 Check ($modes.Count -ge 1) 'the catalog has at least one mode'
+$toolDef = Get-GuiProp $catalog 'Tool' $null
+$credit = [string](Get-GuiProp $toolDef 'Credit' '')
+Check (@('both', 'rubinit', 'pupontech', 'none') -contains $credit) ('the catalog states its credit line (Tool.Credit = "' + $credit + '"; chosen by the owner when scaffolding)')
+Check (@($modes | Where-Object { -not $_.Group }).Count -ge 1) 'at least one mode is a main choice (not only in the More section)'
+$help = [string](Get-GuiProp $toolDef 'HelpFile' '')
+if ($help) { Check (Test-Path -LiteralPath (Join-Path $ToolRoot $help) -PathType Leaf) ('the help page Tool.HelpFile names exists - ' + $help) }
 $askNames = @()
 $asks = Get-GuiProp $catalog 'Asks' $null
 if ($asks) { $askNames = @($asks.PSObject.Properties | ForEach-Object { $_.Name }) }

@@ -302,14 +302,32 @@
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
-    <!-- header -->
-    <Border x:Name="HeaderCard" Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="18,12">
-      <StackPanel>
-        <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="Tool"/>
-        <TextBlock x:Name="InfoText" Style="{StaticResource Text.Muted}" Margin="0,3,0,0" Text=""/>
-        <TextBlock x:Name="RunText" Style="{StaticResource Text.Muted}" Margin="0,2,0,0" Text="" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-      </StackPanel>
-    </Border>
+    <StackPanel Grid.Row="0">
+      <!-- power warning (steps.json Tool.PowerWarning, on by default): shown for as long as Windows says
+           the mains is disconnected -->
+      <Border x:Name="PowerWarning" Background="{DynamicResource Brush.DangerSolid}" CornerRadius="{StaticResource Radius.Card}"
+              Padding="18,12" Margin="0,0,0,12" Visibility="Collapsed">
+        <StackPanel>
+          <TextBlock x:Name="PowerWarningTitle" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource Brush.DangerForeground}"
+                     TextWrapping="Wrap" Text="THIS COMPUTER IS NOT CONNECTED TO POWER"/>
+          <TextBlock x:Name="PowerWarningDetail" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Brush.DangerForeground}"
+                     TextWrapping="Wrap" Margin="0,4,0,0" Text=""/>
+        </StackPanel>
+      </Border>
+
+      <!-- header; the help button shows only when steps.json Tool.HelpFile names a page that exists -->
+      <Border x:Name="HeaderCard" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="18,12">
+        <DockPanel>
+          <Button x:Name="BtnHelp" DockPanel.Dock="Right" Style="{StaticResource Button.Secondary}" Margin="12,0,0,0" VerticalAlignment="Center"
+                  Content="How to use this tool" Visibility="Collapsed"/>
+          <StackPanel>
+            <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="Tool"/>
+            <TextBlock x:Name="InfoText" Style="{StaticResource Text.Muted}" Margin="0,3,0,0" Text=""/>
+            <TextBlock x:Name="RunText" Style="{StaticResource Text.Muted}" Margin="0,2,0,0" Text="" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </StackPanel>
 
     <!-- middle: stepper | panel -->
     <Grid Grid.Row="1">
@@ -329,16 +347,23 @@
       </Border>
 
       <Grid Grid.Column="2">
-        <!-- start panel: one card per mode of gui\steps.json (built by the script) -->
-        <ScrollViewer x:Name="StartPanel" VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="2,2,6,2">
-            <TextBlock x:Name="StartHeading" Style="{StaticResource Text.Heading}" FontSize="18" Text="What do you want to run?"/>
-            <TextBlock x:Name="StartIntro" Style="{StaticResource Text.Muted}" Margin="0,6,0,14"
-                       Text="This window runs the tool's own scripts, one at a time, and asks you the same questions they ask. Nothing that changes this PC runs without your own confirmation."/>
-            <StackPanel x:Name="ModesHost"/>
-            <Button x:Name="BtnStart" Style="{StaticResource Button.Primary}" Margin="0,6,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
-          </StackPanel>
-        </ScrollViewer>
+        <!-- start panel: one card per mode of gui\steps.json (built by the script). Start stays pinned
+             below the list, so it never scrolls out of sight on a small screen. Modes with a "Group"
+             go into the folded "More" section (hidden when no mode has one). -->
+        <DockPanel x:Name="StartPanel">
+          <Button x:Name="BtnStart" DockPanel.Dock="Bottom" Style="{StaticResource Button.Primary}" Margin="2,8,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="2,2,6,2">
+              <TextBlock x:Name="StartHeading" Style="{StaticResource Text.Heading}" FontSize="18" Text="What do you want to do?"/>
+              <TextBlock x:Name="StartIntro" Style="{StaticResource Text.Muted}" Margin="0,6,0,14"
+                         Text="Pick one, then click Start. Nothing that changes this PC runs without your own confirmation."/>
+              <StackPanel x:Name="ModesHost"/>
+              <Expander x:Name="MoreHost" Header="More" Foreground="{DynamicResource Brush.Foreground}" Margin="0,2,0,0" Visibility="Collapsed">
+                <StackPanel x:Name="MoreModesHost" Margin="0,8,0,0"/>
+              </Expander>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
 
         <!-- run panel -->
         <Grid x:Name="RunPanel" Visibility="Collapsed">
@@ -405,8 +430,13 @@
       </Grid>
     </Border>
 
-    <!-- footer (text from steps.json Tool.Footer; hidden when empty) -->
-    <TextBlock x:Name="FooterText" Grid.Row="4" HorizontalAlignment="Center" Margin="0,8,0,0" FontSize="11.5"
-               Foreground="{DynamicResource Brush.Subtle}" Text=""/>
+    <!-- footer: Tool.Footer text, then the Tool.Credit line (links open only when clicked). Each is
+         hidden when empty. -->
+    <StackPanel Grid.Row="4" HorizontalAlignment="Center" Margin="0,8,0,0">
+      <TextBlock x:Name="FooterText" HorizontalAlignment="Center" FontSize="11.5" TextWrapping="Wrap" TextAlignment="Center"
+                 Foreground="{DynamicResource Brush.Subtle}" Text=""/>
+      <TextBlock x:Name="CreditText" HorizontalAlignment="Center" FontSize="11.5" Margin="0,2,0,0"
+                 Foreground="{DynamicResource Brush.Subtle}" Visibility="Collapsed"/>
+    </StackPanel>
   </Grid>
 </Window>
