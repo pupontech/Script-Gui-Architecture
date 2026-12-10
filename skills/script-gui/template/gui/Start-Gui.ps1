@@ -395,6 +395,8 @@ function New-DialogWindow {
         }
     }
     if ($TextInput -or $TypeWord) {
+        # The typed-word box says what goes in it, right above it (the message can be far up).
+        if ($TypeWord -and -not $InputLabel) { $InputLabel = 'Type ' + $TypeWord + ' here to confirm:' }
         if ($InputLabel) {
             $il = New-Object System.Windows.Controls.TextBlock
             $il.Text = $InputLabel; $il.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $il.Foreground = Get-Brush 'Muted'
