@@ -712,6 +712,7 @@ function Move-Next {
         $ui.StatusTitle.Text = 'Step ' + $a.StepId + ': ' + $a.Title
         $ui.StatusDetail.Text = ''
         $ui.Busy.IsIndeterminate = $true
+        $ui.Busy.Visibility = 'Visible'
         Add-ConsoleLines @('', ('=== Step ' + $a.StepId + ': ' + $a.Title + ' ==='), ('> ' + [IO.Path]::GetFileName($a.ScriptPath)))
         if (-not (Start-ActionChild $a)) { continue }
         Update-Stepper
@@ -725,8 +726,9 @@ function Complete-Run {
     $script:CloseLock = $false
     $script:Finished = $true
     $sess = $script:Session
+    # No full bar under "Finished": it read as a heading rule and as success after warnings.
     $ui.Busy.IsIndeterminate = $false
-    $ui.Busy.Value = 1
+    $ui.Busy.Visibility = 'Collapsed'
     $ui.StatusTitle.Text = $(if ($sess.Stopped) { 'Stopped' } else { 'Finished' })
     $ui.StatusDetail.Text = ''
     Save-Session
