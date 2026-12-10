@@ -174,8 +174,15 @@ Windows 11 / PowerShell 5.1, unelevated; an offscreen render of the window was i
 warning was shown by the self-test, not by unplugging a real laptop.
 ScreenConnect keeps its own implementation.
 
-Revision 2026-12-10.1 changes speed only, not behaviour. The window no longer starts the C# compiler
+Revision 2026-12-10.1 makes the window faster and fixes seven design findings. The window no longer starts the C# compiler
 (the Win32 calls are declared with Reflection.Emit): median start 2.4 s -> 1.6 s over 8 interleaved
 `-LoadOnly` runs on one Windows 11 PC. Pumping 20,000 lines of child output took 0.75 s instead of
 1.8 s, and appending to a full console no longer copies it on every tick. `Test-Gui.ps1` runs its
 three window checks side by side and still passes 55 checks on the bundled demo.
+Design fixes, each checked on offscreen renders in light and dark: on a short screen under the power
+warning the finish banner now scrolls with the results, so the run buttons stay whole; `Brush.Subtle`
+text meets 4.5:1 (light #65707D, dark #8792A0); the progress bar hides once a run ends instead of
+showing a full blue bar under "Finished"; tick boxes follow the theme; the warning banner reads
+"Finished, but 1 step reported a problem (exit code 2)..."; the typed-word box is labelled "Type
+<WORD> here to confirm:", so a prompt's `Message` need not repeat it; the header has no empty line
+before a run.
