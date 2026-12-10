@@ -19,7 +19,7 @@
 
 Set-StrictMode -Version 2.0
 
-$script:GuiKitVersion = '2026-12-06.1'
+$script:GuiKitVersion = '2026-12-10.1'
 $script:Hooks = @{}
 
 function Get-GuiKitVersion { return $script:GuiKitVersion }
@@ -649,7 +649,12 @@ function Add-GuiChildText {
     $prefix = ''
     if ($IsError) { $combined = $Child.ErrTail + $Text; $prefix = '[stderr] ' } else { $combined = $Child.Tail + $Text }
     $parts = $combined.Split([char]"`n")
-    for ($i = 0; $i -lt $parts.Length - 1; $i++) { [void]$Child.PendingLines.Add($prefix + $parts[$i]) }
+    if ($IsError) { for ($i = 0; $i -lt $parts.Length - 1; $i++) { [void]$Child.PendingLines.Add($prefix + $parts[$i]) } }
+    else {
+        # Standard output in one call instead of one Add per line; the last part is the unfinished tail.
+        $Child.PendingLines.AddRange($parts)
+        $Child.PendingLines.RemoveAt($Child.PendingLines.Count - 1)
+    }
     if ($IsError) { $Child.ErrTail = $parts[$parts.Length - 1] } else { $Child.Tail = $parts[$parts.Length - 1] }
 }
 
@@ -662,7 +667,8 @@ function Receive-GuiChildStream {
         $n = 0
         if (-not $task.IsFaulted -and -not $task.IsCanceled) { $n = $task.Result }
         if ($n -le 0) { $eof = $true; break }
-        Add-GuiChildText -Child $Child -Text (New-Object string -ArgumentList @(, $buf[0..($n - 1)])) -IsError $IsError
+        # (Not $buf[0..($n - 1)]: that boxes every character on its way through the range operator.)
+        Add-GuiChildText -Child $Child -Text (New-Object string -ArgumentList $buf, 0, $n) -IsError $IsError
         $task = $reader.ReadAsync($buf, 0, $buf.Length)
     }
     if ($IsError) { $Child.ErrTask = $task; $Child.ErrEof = $eof } else { $Child.OutTask = $task; $Child.OutEof = $eof }

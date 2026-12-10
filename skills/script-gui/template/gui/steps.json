@@ -47,7 +47,7 @@
       "Needles": ["Apply the change? [y/N]"],
       "Scripts": ["gui\\demo\\Demo-Tool.ps1"],
       "Title": "Confirm the change",
-      "Message": "The demo change will be applied to the run folder.\r\n\r\nType APPLY to confirm.",
+      "Message": "The demo change will be applied to the run folder.",
       "DetailLines": 6,
       "TypeWord": "APPLY",
       "Buttons": [

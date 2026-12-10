@@ -41,27 +41,36 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     exit $LASTEXITCODE
 }
 
-# ---- screen scaling ------------------------------------------------------------------------------
+# ---- native calls: screen scaling and power -------------------------------------------------------
+# Three Win32 functions, declared in memory with Reflection.Emit. NOT Add-Type -TypeDefinition: that
+# starts the C# compiler (csc.exe) and writes to %TEMP%, which cost more than a second of every start.
+# If this fails the window is only system DPI aware and shows no power warning; it still runs.
+$script:Native = $null
+try {
+    $nativeName = New-Object System.Reflection.AssemblyName 'ScriptGuiNative'
+    $nativeType = [AppDomain]::CurrentDomain.DefineDynamicAssembly($nativeName, [System.Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('ScriptGuiNative').DefineType('ScriptGuiNative', 'Public, Abstract, Sealed')
+    foreach ($def in @(
+            @('SetProcessDpiAwarenessContext', 'user32.dll', [bool], @([IntPtr])),
+            # SYSTEM_POWER_STATUS is 12 bytes: [0] AC line (0 = on battery), [2] battery percent (255 = unknown).
+            @('GetSystemPowerStatus', 'kernel32.dll', [bool], @([byte[]])),
+            @('SetThreadExecutionState', 'kernel32.dll', [uint32], @([uint32])))) {
+        $method = $nativeType.DefinePInvokeMethod($def[0], $def[1], 'Public, Static, PinvokeImpl', 'Standard', $def[2], [type[]]$def[3], 'Winapi', 'Auto')
+        $method.SetImplementationFlags('PreserveSig')
+    }
+    $script:Native = $nativeType.CreateType()
+} catch { }
+
 # powershell.exe starts DPI-unaware and WPF then makes it only "system aware": blurry on a monitor
 # with a different scale. So, BEFORE WPF loads: ask for per-monitor awareness (v2). Either step
 # failing just leaves the window system aware.
 $script:DpiMode = 'system (WPF default)'
 try {
-    if (-not ('ScriptGuiDpi' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ScriptGuiDpi { [DllImport("user32.dll", SetLastError = true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr value); }'
-    }
     [AppContext]::SetSwitch('Switch.System.Windows.DoNotScaleForDpiChanges', $false)
-    if ([ScriptGuiDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
+    if ($script:Native::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
 } catch { }
 
-# ---- power: is the mains connected, and (optionally) keep Windows awake while the window is open ---
-$script:PowerApi = $false
-try {
-    if (-not ('ScriptGuiPower' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ScriptGuiPower { [StructLayout(LayoutKind.Sequential)] struct Status { public byte Line; public byte Flag; public byte Percent; public byte Saver; public int Life; public int FullLife; } [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Status s); [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint f); public static int Line() { Status s; return GetSystemPowerStatus(out s) ? s.Line : 255; } public static int Percent() { Status s; return GetSystemPowerStatus(out s) ? s.Percent : 255; } public static bool KeepAwake(bool on) { return SetThreadExecutionState(on ? 0x80000003u : 0x80000000u) != 0; } }'
-    }
-    $script:PowerApi = $true
-} catch { }
+# Power: is the mains connected, and (optionally) keep Windows awake while the window is open.
+$script:PowerApi = ($null -ne $script:Native)
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $PSScriptRoot 'Gui.Core.psm1') -Force
@@ -125,6 +134,7 @@ $script:DlgText = $null
 $script:SessionWriteWarned = $false
 $script:PowerCheckedAt = 0
 $script:KeepAwake = $false
+$script:ConsoleChars = 0
 $script:Modes = @(Get-GuiModes $script:Catalog)
 
 function Get-Brush {
@@ -167,10 +177,16 @@ function Write-GuiLogText {
 function Add-ConsoleLines {
     param([string[]]$Lines)
     if (@($Lines).Count -eq 0) { return }
-    $ui.ConsoleBox.AppendText((@($Lines) -join "`r`n") + "`r`n")
-    if ($ui.ConsoleBox.Text.Length -gt 400000) { $ui.ConsoleBox.Text = $ui.ConsoleBox.Text.Substring(200000) }
+    $text = @($Lines) -join "`r`n"
+    $ui.ConsoleBox.AppendText($text + "`r`n")
+    # The length is counted here: reading ConsoleBox.Text copies the whole console on every tick.
+    $script:ConsoleChars += $text.Length + 2
+    if ($script:ConsoleChars -gt 400000) {
+        $ui.ConsoleBox.Text = $ui.ConsoleBox.Text.Substring(200000)
+        $script:ConsoleChars = $ui.ConsoleBox.Text.Length
+    }
     $ui.ConsoleBox.ScrollToEnd()
-    Write-GuiLogText ((@($Lines)) -join "`r`n")
+    Write-GuiLogText $text
 }
 
 function Add-ConsoleNote {
@@ -183,8 +199,9 @@ function Get-PowerSnapshot {
     # OnBattery is true only when Windows says the mains is disconnected. A desktop, or a state Windows
     # does not know, is not a warning.
     if (-not $script:PowerApi) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
-    $pct = [ScriptGuiPower]::Percent()
-    return [pscustomobject]@{ OnBattery = ([ScriptGuiPower]::Line() -eq 0); Percent = $(if ($pct -le 100) { $pct } else { $null }) }
+    $status = New-Object byte[] 12
+    if (-not $script:Native::GetSystemPowerStatus($status)) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    return [pscustomobject]@{ OnBattery = ($status[0] -eq 0); Percent = $(if ($status[2] -le 100) { [int]$status[2] } else { $null }) }
 }
 
 function Set-PowerWarning {
@@ -208,7 +225,8 @@ function Set-KeepAwake {
     # the power button still does what Windows is set to do. It ends with this process.
     param([bool]$On)
     if (-not $script:PowerApi) { return $false }
-    try { return [bool][ScriptGuiPower]::KeepAwake($On) } catch { return $false }
+    # ES_CONTINUOUS (0x80000000), plus ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED (0x3) while on.
+    try { return ($script:Native::SetThreadExecutionState($(if ($On) { [uint32]2147483651 } else { [uint32]2147483648 })) -ne 0) } catch { return $false }
 }
 
 # ---- stepper -----------------------------------------------------------------------------------
@@ -377,6 +395,8 @@ function New-DialogWindow {
         }
     }
     if ($TextInput -or $TypeWord) {
+        # The typed-word box says what goes in it, right above it (the message can be far up).
+        if ($TypeWord -and -not $InputLabel) { $InputLabel = 'Type ' + $TypeWord + ' here to confirm:' }
         if ($InputLabel) {
             $il = New-Object System.Windows.Controls.TextBlock
             $il.Text = $InputLabel; $il.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $il.Foreground = Get-Brush 'Muted'
@@ -648,6 +668,7 @@ function Start-Run {
     $script:LogPath = ''
     if ($run) { $script:LogPath = Join-Path $run 'gui-console.log' }
     $ui.ConsoleBox.Clear()
+    $script:ConsoleChars = 0
     $ui.CardsHost.Children.Clear()
     $ui.Banner.Visibility = 'Collapsed'
     $ui.BtnNewRun.Visibility = 'Collapsed'
@@ -693,6 +714,7 @@ function Move-Next {
         $ui.StatusTitle.Text = 'Step ' + $a.StepId + ': ' + $a.Title
         $ui.StatusDetail.Text = ''
         $ui.Busy.IsIndeterminate = $true
+        $ui.Busy.Visibility = 'Visible'
         Add-ConsoleLines @('', ('=== Step ' + $a.StepId + ': ' + $a.Title + ' ==='), ('> ' + [IO.Path]::GetFileName($a.ScriptPath)))
         if (-not (Start-ActionChild $a)) { continue }
         Update-Stepper
@@ -706,8 +728,9 @@ function Complete-Run {
     $script:CloseLock = $false
     $script:Finished = $true
     $sess = $script:Session
+    # No full bar under "Finished": it read as a heading rule and as success after warnings.
     $ui.Busy.IsIndeterminate = $false
-    $ui.Busy.Value = 1
+    $ui.Busy.Visibility = 'Collapsed'
     $ui.StatusTitle.Text = $(if ($sess.Stopped) { 'Stopped' } else { 'Finished' })
     $ui.StatusDetail.Text = ''
     Save-Session
@@ -716,7 +739,11 @@ function Complete-Run {
     $warns = @($sess.Results | Where-Object { $_.Status -eq 'Warn' -or $_.Status -eq 'Failed' }).Count
     if ($sess.Stopped) { Show-Banner ($sess.StopMessage + ' See the console output below and the log.') 'bad' }
     elseif ($alerts -gt 0) { Show-Banner (@($sess.Results | Where-Object { $_.Status -eq 'Alert' })[0].Message) 'bad' }
-    elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) { Show-Banner ('Finished with warnings (' + $warns + ' step(s) marked; first non-zero code ' + (Get-GuiFinalStatus $sess) + '). Review the steps marked with a warning.') 'warn' }
+    elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) {
+        $rc = Get-GuiFinalStatus $sess
+        $who = $(if ($warns -eq 1) { '1 step' } elseif ($warns -gt 1) { [string]$warns + ' steps' } else { 'a step' })
+        Show-Banner ('Finished, but ' + $who + ' reported a problem' + $(if ($rc -ne 0) { ' (exit code ' + $rc + ')' } else { '' }) + '. Check the marked steps in the list and the console output.') 'warn'
+    }
     else { Show-Banner ([string](Get-GuiProp $script:Tool 'DoneText' 'Finished.')) 'ok' }
     $ui.BtnNewRun.Visibility = 'Visible'
     Update-Stepper

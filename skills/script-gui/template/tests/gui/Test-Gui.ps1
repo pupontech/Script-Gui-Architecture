@@ -47,7 +47,10 @@ $files += @(Get-ChildItem -LiteralPath $ToolRoot -File -Filter 'Run-*Gui.bat')
 foreach ($f in $files) {
     $bytes = [IO.File]::ReadAllBytes($f.FullName)
     $rel = $f.FullName.Substring($ToolRoot.TrimEnd('\').Length + 1)
-    Check (@($bytes | Where-Object { $_ -gt 127 }).Count -eq 0) ($rel + ' is pure ASCII')
+    # (A foreach statement, not the pipeline: one pipeline pass per byte took seconds.)
+    $ascii = $true
+    foreach ($b in $bytes) { if ($b -gt 127) { $ascii = $false; break } }
+    Check $ascii ($rel + ' is pure ASCII')
     Check (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) ($rel + ' has no BOM')
     if ($f.Extension -in '.ps1', '.psm1') {
         $e = $null; $t = $null
@@ -196,11 +199,35 @@ Check ($session.Stopped -and $session.Results[0].Status -eq 'Failed' -and $null 
 # ---- D: window -------------------------------------------------------------------------------------
 Write-Host 'D. Window'
 $start = Join-Path $gui 'Start-Gui.ps1'
-$out = & $psExe -NoProfile -STA -ExecutionPolicy Bypass -File $start -LoadOnly 2>&1 | Out-String
-Check ($LASTEXITCODE -eq 0 -and $out -match 'LOAD_OK') ('the XAML loads with every named control' + $(if ($out -notmatch 'LOAD_OK') { ' :: ' + $out.Trim() } else { '' }))
-foreach ($theme in 'Light', 'Dark') {
-    $out = & $psExe -NoProfile -STA -ExecutionPolicy Bypass -File $start -SelfTest -Theme $theme 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 0 -and $out -match 'SELFTEST_OK') ('typed-word gate and colour tokens hold (' + $theme + ')' + $(if ($out -notmatch 'SELFTEST_OK') { ' :: ' + $out.Trim() } else { '' }))
+# The three window checks are separate processes that share nothing, so they run side by side.
+function Start-WindowCheck {
+    param([string[]]$Switches)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $psExe
+    $psi.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -File ' + (ConvertTo-GuiArg $start) + ' ' + (ConvertTo-GuiArgString $Switches)
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    return [pscustomobject]@{ Process = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync() }
+}
+function Wait-WindowCheck {
+    param($Run)
+    try {
+        if (-not $Run.Process.WaitForExit(120000)) {
+            try { $Run.Process.Kill() } catch { }
+            return [pscustomobject]@{ ExitCode = -1; Text = 'did not finish within 2 minutes' }
+        }
+        $Run.Process.WaitForExit()
+        return [pscustomobject]@{ ExitCode = $Run.Process.ExitCode; Text = ([string]$Run.Out.Result + [string]$Run.Err.Result) }
+    } finally { $Run.Process.Dispose() }
+}
+$loadRun = Start-WindowCheck @('-LoadOnly')
+$themeRuns = @(foreach ($theme in 'Light', 'Dark') { [pscustomobject]@{ Theme = $theme; Run = (Start-WindowCheck @('-SelfTest', '-Theme', $theme)) } })
+$r = Wait-WindowCheck $loadRun
+Check ($r.ExitCode -eq 0 -and $r.Text -match 'LOAD_OK') ('the XAML loads with every named control' + $(if ($r.Text -notmatch 'LOAD_OK') { ' :: ' + $r.Text.Trim() } else { '' }))
+foreach ($t in $themeRuns) {
+    $r = Wait-WindowCheck $t.Run
+    Check ($r.ExitCode -eq 0 -and $r.Text -match 'SELFTEST_OK') ('typed-word gate and colour tokens hold (' + $t.Theme + ')' + $(if ($r.Text -notmatch 'SELFTEST_OK') { ' :: ' + $r.Text.Trim() } else { '' }))
 }
 
 # ---- E: demo run (only for the bundled demo) -------------------------------------------------------
