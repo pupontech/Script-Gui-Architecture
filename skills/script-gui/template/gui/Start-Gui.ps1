@@ -737,7 +737,11 @@ function Complete-Run {
     $warns = @($sess.Results | Where-Object { $_.Status -eq 'Warn' -or $_.Status -eq 'Failed' }).Count
     if ($sess.Stopped) { Show-Banner ($sess.StopMessage + ' See the console output below and the log.') 'bad' }
     elseif ($alerts -gt 0) { Show-Banner (@($sess.Results | Where-Object { $_.Status -eq 'Alert' })[0].Message) 'bad' }
-    elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) { Show-Banner ('Finished with warnings (' + $warns + ' step(s) marked; first non-zero code ' + (Get-GuiFinalStatus $sess) + '). Review the steps marked with a warning.') 'warn' }
+    elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) {
+        $rc = Get-GuiFinalStatus $sess
+        $who = $(if ($warns -eq 1) { '1 step' } elseif ($warns -gt 1) { [string]$warns + ' steps' } else { 'a step' })
+        Show-Banner ('Finished, but ' + $who + ' reported a problem' + $(if ($rc -ne 0) { ' (exit code ' + $rc + ')' } else { '' }) + '. Check the marked steps in the list and the console output.') 'warn'
+    }
     else { Show-Banner ([string](Get-GuiProp $script:Tool 'DoneText' 'Finished.')) 'ok' }
     $ui.BtnNewRun.Visibility = 'Visible'
     Update-Stepper
