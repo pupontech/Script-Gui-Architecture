@@ -64,24 +64,29 @@ tests.
 23. **The console window behind the GUI stays.** If the window cannot load, the error is readable there.
 24. **Exceptions in a timer tick** must be caught and logged (`gui-error.log`), never allowed to end the
     window while a step is running.
+25. **No `Add-Type -TypeDefinition` at startup.** Each one starts `csc.exe` and writes to `%TEMP%`: two of
+    them were more than a second of every start. Win32 calls are declared with Reflection.Emit
+    (`$script:Native` in `Start-Gui.ps1`); add a new one to that list.
+26. **Do not read `ConsoleBox.Text` on the timer.** It copies the whole console. `Add-ConsoleLines` counts
+    the characters it appends; `$buf[0..($n - 1)]` in the output pump was the same kind of cost.
 
 ## The launcher (.bat)
 
-25. **Capture `%~dp0` / `%~f0` before `setlocal EnableDelayedExpansion`, and use `!VAR!` afterwards.**
+27. **Capture `%~dp0` / `%~f0` before `setlocal EnableDelayedExpansion`, and use `!VAR!` afterwards.**
     A folder such as `tool (1)` (Explorer makes these on a second unzip) ends a `( ... )` block early when
     `%~dp0` is expanded inside it, and the batch dies with no message.
-26. **One UAC request, never a loop.** The relaunch passes `--elevation-attempted`; if the window is
+28. **One UAC request, never a loop.** The relaunch passes `--elevation-attempted`; if the window is
     still not elevated, stop with a message.
-27. **No caret-escaped pipe inside double quotes** in a `powershell -Command "..."` line: cmd passes the
+29. **No caret-escaped pipe inside double quotes** in a `powershell -Command "..."` line: cmd passes the
     caret through literally.
 
 ## Design mistakes to refuse
 
-28. **Do not add `-Yes` / `-Force` / `-NoPrompt` switches to the tool so the window can skip a question.**
+30. **Do not add `-Yes` / `-Force` / `-NoPrompt` switches to the tool so the window can skip a question.**
     Answer the question over stdin instead; the gate stays in the script, where it is tested.
-29. **Do not let the window decide what is safe.** It shows what the tool found; it does not rank, colour
+31. **Do not let the window decide what is safe.** It shows what the tool found; it does not rank, colour
     or label findings as good or bad unless the tool itself says so.
-30. **Do not offer "run this step again"** unless the script really can be run twice into the same run
+32. **Do not offer "run this step again"** unless the script really can be run twice into the same run
     folder. Many refuse (they will not overwrite their own results). `Retry` is opt-in per call.
-31. **Do not resume an old run.** Earlier run folders may be listed for viewing; nothing in them may
+33. **Do not resume an old run.** Earlier run folders may be listed for viewing; nothing in them may
     authorize a step.

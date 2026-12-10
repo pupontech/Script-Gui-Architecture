@@ -173,3 +173,9 @@ folders with spaces and parentheses, once per credit choice, `Test-Gui.ps1` pass
 Windows 11 / PowerShell 5.1, unelevated; an offscreen render of the window was inspected. The power
 warning was shown by the self-test, not by unplugging a real laptop.
 ScreenConnect keeps its own implementation.
+
+Revision 2026-12-10.1 changes speed only, not behaviour. The window no longer starts the C# compiler
+(the Win32 calls are declared with Reflection.Emit): median start 2.4 s -> 1.6 s over 8 interleaved
+`-LoadOnly` runs on one Windows 11 PC. Pumping 20,000 lines of child output took 0.75 s instead of
+1.8 s, and appending to a full console no longer copies it on every tick. `Test-Gui.ps1` runs its
+three window checks side by side and still passes 55 checks on the bundled demo.
