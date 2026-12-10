@@ -186,7 +186,7 @@ prompt (next section).
     { "Id": "ApplyConfirm",
       "Needles": ["Apply the change? [y/N]"],
       "Scripts": ["Do-Change.ps1"],
-      "Title": "Confirm the change", "Message": "...\r\n\r\nType APPLY to confirm.",
+      "Title": "Confirm the change", "Message": "What will change, in plain words.",
       "DetailLines": 6,
       "TypeWord": "APPLY",
       "Buttons": [ { "Text": "Apply", "Send": "y", "NeedsWord": true },
@@ -204,7 +204,8 @@ prompt (next section).
 - `Send` is the exact line written to the script. `"Send": "{Typed}"` sends what the operator typed
   (use with `"Input": true` for free text such as a list of numbers).
 - A script that itself wants a word typed (`Type REMOVE to confirm`): `"TypeWord": "REMOVE"`, button
-  `{ "Send": "{Typed}", "NeedsWord": true }`, `"Refuse": ""`.
+  `{ "Send": "{Typed}", "NeedsWord": true }`, `"Refuse": ""`. The dialog labels the box
+  "Type REMOVE here to confirm:" itself, so the `Message` need not repeat it.
 - Declare the script's exact single-line refusal in `Refuse`. For a row with `TypeWord`, every
   button that sends a different response must use `NeedsWord`; an ungated button must send
   `Refuse`. Set `Lock` when approval starts a change that cannot be interrupted.
