@@ -364,7 +364,18 @@
           <StackPanel>
             <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="Tool"/>
             <TextBlock x:Name="InfoText" Style="{StaticResource Text.Muted}" Margin="0,3,0,0" Text=""/>
-            <TextBlock x:Name="RunText" Style="{StaticResource Text.Muted}" Margin="0,2,0,0" Text="" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="RunText" Margin="0,2,0,0" Text="" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
+                  <Style.Triggers>
+                    <!-- No run folder yet (start screen): no empty line in the header. -->
+                    <Trigger Property="Text" Value="">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                    </Trigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
           </StackPanel>
         </DockPanel>
       </Border>
