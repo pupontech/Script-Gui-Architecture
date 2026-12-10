@@ -369,7 +369,6 @@
         <Grid x:Name="RunPanel" Visibility="Collapsed">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
@@ -391,15 +390,19 @@
               <ProgressBar x:Name="Busy" IsIndeterminate="False" Minimum="0" Maximum="1" Value="0"/>
             </StackPanel>
           </Border>
-          <Border x:Name="Banner" Grid.Row="1" Margin="0,10,0,0" Padding="14,10" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
-                  BorderBrush="{DynamicResource Brush.Border}" Background="{DynamicResource Brush.SurfaceSunken}" Visibility="Collapsed">
-            <TextBlock x:Name="BannerText" TextWrapping="Wrap" Text=""/>
-          </Border>
-          <ScrollViewer Grid.Row="2" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
-            <!-- results, and any cards a tool adds -->
-            <StackPanel x:Name="CardsHost" Margin="0,0,6,0"/>
+          <!-- The banner scrolls with the results, so on a short screen (or under the power warning)
+               the status card and the buttons below always keep their room. -->
+          <ScrollViewer Grid.Row="1" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,6,0">
+              <Border x:Name="Banner" Margin="0,0,0,10" Padding="14,10" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
+                      BorderBrush="{DynamicResource Brush.Border}" Background="{DynamicResource Brush.SurfaceSunken}" Visibility="Collapsed">
+                <TextBlock x:Name="BannerText" TextWrapping="Wrap" Text=""/>
+              </Border>
+              <!-- results, and any cards a tool adds -->
+              <StackPanel x:Name="CardsHost"/>
+            </StackPanel>
           </ScrollViewer>
-          <WrapPanel Grid.Row="3" Margin="0,10,0,0">
+          <WrapPanel Grid.Row="2" Margin="0,10,0,0">
             <Button x:Name="BtnOpenRun" Style="{StaticResource Button.Secondary}" Content="Open run folder" IsEnabled="False"/>
             <Button x:Name="BtnNewRun" Style="{StaticResource Button.Secondary}" Content="Start over" Visibility="Collapsed"/>
           </WrapPanel>
